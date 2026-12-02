@@ -31,13 +31,8 @@ class TranscriptionResponse(BaseModel):
     def validate_timeline(self) -> Self:
         previous_end = 0.0
         for segment in self.segments:
-            if (
-                segment.start_seconds < previous_end
-                or segment.end_seconds > self.duration_seconds
-            ):
-                raise ValueError(
-                    "Segments must be ordered and fit within the audio duration."
-                )
+            if segment.start_seconds < previous_end or segment.end_seconds > self.duration_seconds:
+                raise ValueError("Segments must be ordered and fit within the audio duration.")
             previous_end = segment.end_seconds
         return self
 

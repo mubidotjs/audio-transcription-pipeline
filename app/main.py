@@ -18,9 +18,7 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        app.state.settings = (
-            settings if settings is not None else Settings.from_environment()
-        )
+        app.state.settings = settings if settings is not None else Settings.from_environment()
         model = await asyncio.to_thread(model_loader, app.state.settings)
         runtime = Runtime(model)
         app.state.runtime = runtime
@@ -29,9 +27,7 @@ def create_app(
         finally:
             app.state.runtime = None
             if runtime.job is not None:
-                await asyncio.shield(
-                    asyncio.gather(runtime.job, return_exceptions=True)
-                )
+                await asyncio.shield(asyncio.gather(runtime.job, return_exceptions=True))
 
     app = FastAPI(
         title="Audio Transcription Pipeline",

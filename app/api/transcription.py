@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from dataclasses import dataclass, field
 
 from fastapi import APIRouter, Request
@@ -36,13 +37,9 @@ class CompleteMultipartParser(MultiPartParser):
 async def read_form(request: Request, limit: int) -> FormData:
     media_type, _ = parse_options_header(request.headers.get("content-type"))
     if media_type != b"multipart/form-data":
-        raise APIError(
-            422, "invalid_upload", "Send one file using multipart/form-data."
-        )
+        raise APIError(422, "invalid_upload", "Send one file using multipart/form-data.")
 
-    too_large = APIError(
-        413, "request_too_large", "The multipart request exceeds its byte limit."
-    )
+    too_large = APIError(413, "request_too_large", "The multipart request exceeds its byte limit.")
     declared = request.headers.get("content-length")
     if declared is not None:
         try:
@@ -56,21 +53,21 @@ async def read_form(request: Request, limit: int) -> FormData:
 
     async def bounded_body() -> AsyncIterator[bytes]:
         count = 0
-        async for chunk in request.stream():
-            count += len(chunk)
-            if count > limit:
-                raise too_large
-            yield chunk
+        async with aclosing(request.stream()) as stream:
+            async for chunk in stream:
+                count += len(chunk)
+                if count > limit:
+                    raise too_large
+                yield chunk
         # python-multipart does not validate the final delimiter in finalize().
         # Raising in the stream lets Starlette close even incomplete upload spools.
         if not parser.complete:
             raise MultiPartException("Incomplete multipart request.")
 
-    parser = CompleteMultipartParser(
-        request.headers, bounded_body(), max_files=1, max_fields=0
-    )
     try:
-        return await parser.parse()
+        async with aclosing(bounded_body()) as stream:
+            parser = CompleteMultipartParser(request.headers, stream, max_files=1, max_fields=0)
+            return await parser.parse()
     except (MultiPartException, ClientDisconnect):
         raise APIError(
             422, "invalid_upload", "The multipart upload is incomplete or invalid."
@@ -129,6 +126,16 @@ def observe_job(task: asyncio.Task[TranscriptionResponse]) -> None:
     },
 )
 async def upload_transcription(request: Request) -> TranscriptionResponse:
+    try:
+        return await handle_upload(request)
+    except APIError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - Sanitize errors at the HTTP boundary.
+        logger.error("Transcription request failed (%s)", type(exc).__name__)
+        raise internal_error() from None
+
+
+async def handle_upload(request: Request) -> TranscriptionResponse:
     runtime: Runtime | None = getattr(request.app.state, "runtime", None)
     if runtime is None:
         raise model_unavailable()
@@ -148,13 +155,9 @@ async def upload_transcription(request: Request) -> TranscriptionResponse:
         form = await read_form(request, settings.max_request_bytes)
         upload = form.get("file")
         if not isinstance(upload, UploadFile) or not upload.size:
-            raise APIError(
-                422, "invalid_upload", "Provide a non-empty file in the file field."
-            )
+            raise APIError(422, "invalid_upload", "Provide a non-empty file in the file field.")
         if upload.size > settings.max_audio_bytes:
-            raise APIError(
-                413, "file_too_large", "The audio file exceeds its byte limit."
-            )
+            raise APIError(413, "file_too_large", "The audio file exceeds its byte limit.")
 
         job = asyncio.create_task(process_upload(runtime, form, upload, settings))
         runtime.job = job
@@ -162,11 +165,6 @@ async def upload_transcription(request: Request) -> TranscriptionResponse:
         handed_off = True
         # A cancelled HTTP handler must not close a file still in use by its worker.
         return await asyncio.shield(job)
-    except APIError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - Sanitize errors at the HTTP boundary.
-        logger.error("Transcription request failed (%s)", type(exc).__name__)
-        raise internal_error() from None
     finally:
         if not handed_off:
             try:

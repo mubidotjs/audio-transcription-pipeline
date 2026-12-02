@@ -1,3 +1,4 @@
+from os import environ
 from pathlib import Path
 from typing import Annotated, Self
 
@@ -7,6 +8,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 * 1024
 SAMPLE_RATE = 16_000
 MODEL_ID = "Systran/faster-whisper-base"
+MODEL_REVISION = "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66"
 
 
 class Settings(BaseModel):
@@ -25,8 +27,6 @@ class Settings(BaseModel):
 
     @classmethod
     def from_environment(cls) -> Self:
-        from os import environ
-
         return cls.model_validate(
             {
                 name: environ[key]

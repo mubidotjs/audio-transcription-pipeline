@@ -1,25 +1,19 @@
 from math import isfinite
-from pathlib import Path
 from time import perf_counter
 from typing import BinaryIO
 
 import numpy as np
 from faster_whisper import WhisperModel
 
-from app.config import MODEL_ID, Settings
+from app.config import MODEL_ID, MODEL_REVISION, Settings
 from app.schemas import Segment, TranscriptionResponse
 from app.services.audio import decode_audio
 
 
 def load_model(settings: Settings) -> WhisperModel:
     cache = settings.model_cache / f"models--{MODEL_ID.replace('/', '--')}"
+    snapshot = cache / "snapshots" / MODEL_REVISION
     try:
-        revision = (cache / "refs" / "main").read_text().strip()
-        if len(revision) != 40 or not all(
-            char in "0123456789abcdef" for char in revision
-        ):
-            raise ValueError("invalid cached model revision")
-        snapshot = cache / "snapshots" / revision
         required = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
         for filename in required:
             candidate = snapshot / filename
@@ -35,7 +29,7 @@ def load_model(settings: Settings) -> WhisperModel:
         )
     except (OSError, ValueError, RuntimeError) as exc:
         raise RuntimeError(
-            f"Could not load the cached {MODEL_ID} model from {Path(settings.model_cache)}. "
+            f"Could not load the cached {MODEL_ID} model from {settings.model_cache}. "
             "See the README for local model preparation."
         ) from exc
 
@@ -60,9 +54,7 @@ def transcribe(
             end = min(duration, segment.end)
             text = segment.text.strip()
             if text and start < end:
-                segments.append(
-                    Segment(start_seconds=start, end_seconds=end, text=text)
-                )
+                segments.append(Segment(start_seconds=start, end_seconds=end, text=text))
                 previous_end = end
         if segments:
             language = info.language
